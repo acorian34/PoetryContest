@@ -55,6 +55,7 @@ page_header($as === 'entrant' ? 'Log in' : ucfirst($as) . ' login');
   <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
   <button type="submit">Log in</button>
 </form>
+<p class="note"><a href="forgot.php">Forgot your password?</a></p>
 <?php if ($as === 'entrant'): ?>
   <p class="note">New here? <a href="register.php">Create an account</a>.</p>
 <?php endif; ?>

@@ -129,3 +129,15 @@ ALTER TABLE judge_assignments ADD COLUMN removed_at TIMESTAMP NULL AFTER assigne
 ALTER TABLE contests ADD COLUMN id_code VARCHAR(10) NULL AFTER id;
 UPDATE contests SET id_code = CONCAT('C', id);
 ALTER TABLE contests MODIFY id_code VARCHAR(10) NOT NULL, ADD UNIQUE KEY uq_contests_idcode (id_code);
+
+-- 11. Password reset links (optional: the app creates this table itself on first use).
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id    INT UNSIGNED NOT NULL,
+  token_hash CHAR(64)     NOT NULL,
+  expires_at DATETIME     NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_reset_token (token_hash),
+  KEY idx_reset_user (user_id),
+  CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

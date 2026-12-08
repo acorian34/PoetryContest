@@ -240,3 +240,116 @@ function fmt_date(string $d): string { return date('M j, Y', strtotime($d)); }
 
 /** Contest status flags. Only "open" contests accept entries, and only between their start and end dates. */
 const CONTEST_STATUSES = ['open', 'closed', 'cancelled', 'delayed', 'postponed'];
+
+
+// ---- Email (PHPMailer, vendored in /phpmailer; no Composer needed) ----
+
+/**
+ * Send one plain-text + HTML email. Returns true on success, false on any failure
+ * (failures are logged, never thrown), so callers can carry on regardless.
+ * $htmlBody must already have any user-supplied values escaped with h().
+ */
+function send_mail(string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody): bool {
+    if (!MAIL_ENABLED || MAIL_HOST === '') return false;
+    try {
+        require_once __DIR__ . '/phpmailer/Exception.php';
+        require_once __DIR__ . '/phpmailer/PHPMailer.php';
+        require_once __DIR__ . '/phpmailer/SMTP.php';
+        $m = new PHPMailer\PHPMailer\PHPMailer(true);
+        $m->isSMTP();
+        $m->Host       = MAIL_HOST;
+        $m->Port       = MAIL_PORT;
+        $m->SMTPAuth   = MAIL_USERNAME !== '';
+        $m->Username   = MAIL_USERNAME;
+        $m->Password   = MAIL_PASSWORD;
+        $m->SMTPSecure = MAIL_ENCRYPTION;
+        $m->SMTPAutoTLS = MAIL_ENCRYPTION !== '';
+        $m->Timeout    = 10;
+        $m->CharSet    = 'UTF-8';
+        $m->setFrom(MAIL_FROM, MAIL_FROM_NAME);
+        $m->addAddress($toEmail, str_replace(["\r", "\n"], ' ', $toName));
+        $m->Subject = $subject;
+        $m->isHTML(true);
+        $m->Body    = $htmlBody;
+        $m->AltBody = $textBody;
+        $m->send();
+        return true;
+    } catch (\Throwable $e) {
+        error_log('Mail to ' . $toEmail . ' failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/** Welcome notice sent to a newly registered entrant. */
+function send_registration_notice(array $u): bool {
+    $name  = trim($u['first_name'] . ' ' . $u['last_name']);
+    $login = (isset($_SERVER['HTTP_HOST']) ? ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https://' : 'http://') . $_SERVER['HTTP_HOST'] . rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\') . '/login.php' : '');
+    $html = '<p>Hello ' . h($u['first_name']) . ',</p>'
+          . '<p>Thank you for registering with ' . h(CONTEST_NAME) . '. Your account has been created.</p>'
+          . '<p>Name: ' . h($name) . '<br>Username: ' . h($u['username']) . '<br>Email: ' . h($u['email']) . '</p>'
+          . ($login !== '' ? '<p>You can log in at <a href="' . h($login) . '">' . h($login) . '</a>.</p>' : '')
+          . '<p>If you did not create this account, please contact the contest organisers.</p>';
+    $text = "Hello {$u['first_name']},\n\nThank you for registering with " . CONTEST_NAME . ". Your account has been created.\n\n"
+          . "Name: $name\nUsername: {$u['username']}\nEmail: {$u['email']}\n\n"
+          . ($login !== '' ? "You can log in at $login\n\n" : '')
+          . "If you did not create this account, please contact the contest organisers.\n";
+    return send_mail($u['email'], $name, 'Welcome to ' . CONTEST_NAME, $html, $text);
+}
+
+
+// ---- Password reset ----
+
+/** Create the password_resets table if it is missing, so existing databases need no manual migration. */
+function ensure_reset_table(): void {
+    static $done = false;
+    if ($done) return;
+    db()->exec('CREATE TABLE IF NOT EXISTS password_resets (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        token_hash CHAR(64) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_reset_token (token_hash),
+        KEY idx_reset_user (user_id),
+        CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    $done = true;
+}
+
+/** Base URL of the site folder (APP_BASE_URL, or derived from the request), without a trailing slash. */
+function app_base_url(): string {
+    if (APP_BASE_URL !== '') return rtrim(APP_BASE_URL, '/');
+    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    return ($https ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? 'localhost') . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+}
+
+/** Create a single-use reset token for a user (replacing any earlier ones) and email the link. Returns true if the email was sent. */
+function send_password_reset(array $u): bool {
+    ensure_reset_table();
+    $pdo = db();
+    $pdo->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$u['id']]);
+    $token = bin2hex(random_bytes(32));
+    $pdo->prepare('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ' . (int)RESET_TOKEN_MINUTES . ' MINUTE))')
+        ->execute([$u['id'], hash('sha256', $token)]);
+    $link = app_base_url() . '/reset.php?token=' . $token;
+    $name = trim($u['first_name'] . ' ' . $u['last_name']);
+    $mins = (int)RESET_TOKEN_MINUTES;
+    $html = '<p>Hello ' . h($u['first_name']) . ',</p>'
+          . '<p>We received a request to reset the password for your ' . h(CONTEST_NAME) . ' account (username: ' . h($u['username']) . ').</p>'
+          . '<p><a href="' . h($link) . '">Choose a new password</a></p>'
+          . '<p>Or copy this address into your browser:<br>' . h($link) . '</p>'
+          . '<p>The link works once and expires in ' . $mins . ' minutes. If you did not ask for this, you can ignore this email and your password will stay the same.</p>';
+    $text = "Hello {$u['first_name']},\n\nWe received a request to reset the password for your " . CONTEST_NAME . " account (username: {$u['username']}).\n\n"
+          . "Choose a new password: $link\n\nThe link works once and expires in $mins minutes. If you did not ask for this, ignore this email and your password will stay the same.\n";
+    return send_mail($u['email'], $name, 'Reset your password - ' . CONTEST_NAME, $html, $text);
+}
+
+/** The user row for a valid, unexpired reset token, or null. */
+function reset_token_user(string $token): ?array {
+    if (!preg_match('/^[0-9a-f]{64}$/', $token)) return null;
+    ensure_reset_table();
+    $st = db()->prepare('SELECT u.* FROM password_resets r JOIN users u ON u.id = r.user_id
+                         WHERE r.token_hash = ? AND r.expires_at > NOW() AND u.deleted_at IS NULL');
+    $st->execute([hash('sha256', $token)]);
+    return $st->fetch() ?: null;
+}

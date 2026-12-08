@@ -29,8 +29,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                            VALUES (?,?,?,?,?,?)')
                 ->execute([$v['username'], password_hash($password, PASSWORD_DEFAULT), $v['first_name'],
                            $v['last_name'], $v['email'], $v['phone']]);
+            $newId = (int)$pdo->lastInsertId();
+            try { send_registration_notice($v); } catch (Throwable $mailErr) { error_log('Registration mail error: ' . $mailErr->getMessage()); }
             session_regenerate_id(true);
-            $_SESSION['user_id'] = (int)$pdo->lastInsertId();
+            $_SESSION['user_id'] = $newId;
             header('Location: dashboard.php');
             exit;
         } catch (PDOException $e) {
