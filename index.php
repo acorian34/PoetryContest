@@ -13,6 +13,8 @@ page_header('Welcome');
   </div>
 </div>
 
+<?= announcements_html() ?>
+
 <?php $open = all_contests(true); ?>
 <?php if (!$open): ?>
   <div class="box err">No contests are open for entries right now.</div>

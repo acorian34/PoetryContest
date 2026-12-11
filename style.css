@@ -49,3 +49,10 @@ label.check input { width: auto; margin-top: 4px; }
 header .wrap { max-width: none; padding: 0 20px; }
 ul.contestlist { padding-left: 20px; }
 ul.contestlist li { margin-bottom: 14px; }
+
+/* News and announcements */
+.news { margin-bottom: 24px; }
+.newsitem { background: #fff; border: 1px solid #ddd; border-left: 4px solid #2c3e50; border-radius: 6px; padding: 10px 16px; margin-bottom: 12px; max-width: 640px; }
+.newsitem.pinned { border-left-color: #b8860b; background: #fffaf0; }
+.newsitem h3 { margin: 0 0 2px; }
+.newsitem p { margin: 8px 0 4px; }

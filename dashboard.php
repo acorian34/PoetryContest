@@ -31,6 +31,8 @@ page_header('Dashboard', user_nav());
   <a class="btn alt" href="profile.php">Edit or delete my profile</a>
 </p>
 
+<?= announcements_html() ?>
+
 <h2>Contests you have entered</h2>
 <?php if (!$entered): ?>
   <p class="note">You have not entered a current contest yet. Pick one from the open contests below.</p>

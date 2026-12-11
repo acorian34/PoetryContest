@@ -220,7 +220,7 @@ function page_footer(): void { ?>
 /** Navigation links shared by the administrator pages. */
 function admin_nav(): string {
     return '<nav><a href="admin.php">Entries</a> <a href="contests.php">Contests</a> <a href="judges.php">Judges</a> '
-         . '<a href="admins.php">Admins</a> <a href="report.php">Report</a> <a href="login.php?logout=1">Log out</a></nav>';
+         . '<a href="announcements.php">News</a> <a href="admins.php">Admins</a> <a href="report.php">Report</a> <a href="login.php?logout=1">Log out</a></nav>';
 }
 
 /** Status label for a contest row (needs the `accepting` column): the admin's status flag, plus whether the dates allow entries. */
@@ -352,4 +352,46 @@ function reset_token_user(string $token): ?array {
                          WHERE r.token_hash = ? AND r.expires_at > NOW() AND u.deleted_at IS NULL');
     $st->execute([hash('sha256', $token)]);
     return $st->fetch() ?: null;
+}
+
+
+// ---- News and announcements ----
+
+/** Create the announcements table if it is missing, so an existing database needs no manual migration. */
+function ensure_announcements_table(): void {
+    static $done = false;
+    if ($done) return;
+    db()->exec('CREATE TABLE IF NOT EXISTS announcements (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        title        VARCHAR(150) NOT NULL,
+        body         TEXT         NOT NULL,
+        publish_date DATE         NOT NULL,
+        is_published TINYINT(1)   NOT NULL DEFAULT 1,
+        is_pinned    TINYINT(1)   NOT NULL DEFAULT 0,
+        removed_at   TIMESTAMP NULL,
+        created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_ann_public (is_published, removed_at, publish_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    $done = true;
+}
+
+/** Announcements visible to the public: published, not removed, and with a publish date of today or earlier. Pinned first, then newest. */
+function public_announcements(int $limit = 10): array {
+    ensure_announcements_table();
+    return db()->query('SELECT * FROM announcements WHERE is_published = 1 AND removed_at IS NULL AND publish_date <= CURDATE()
+                        ORDER BY is_pinned DESC, publish_date DESC, id DESC LIMIT ' . (int)$limit)->fetchAll();
+}
+
+/** HTML block listing the public announcements (empty string when there are none). All values are escaped. */
+function announcements_html(): string {
+    $list = public_announcements();
+    if (!$list) return '';
+    $html = '<section class="news"><h2>News and announcements</h2>';
+    foreach ($list as $a) {
+        $html .= '<article class="newsitem' . ($a['is_pinned'] ? ' pinned' : '') . '"><h3>' . h($a['title']) . '</h3>'
+               . '<div class="note">' . ($a['is_pinned'] ? 'Pinned &middot; ' : '') . h(fmt_date($a['publish_date'])) . '</div>'
+               . '<p>' . nl2br(h($a['body'])) . '</p></article>';
+    }
+    return $html . '</section>';
 }
