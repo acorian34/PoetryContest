@@ -10,6 +10,7 @@ CREATE TABLE users (
   phone         VARCHAR(40)  NOT NULL,
   role          ENUM('contestant','judge','admin') NOT NULL DEFAULT 'contestant',
   deleted_at    TIMESTAMP NULL,   -- set when the user deletes their account; the row and their entries are kept
+  suspended_at  TIMESTAMP NULL,   -- set by an administrator (users.php); the user cannot log in until it is cleared
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_users_username (username),
   UNIQUE KEY uq_users_email (email),

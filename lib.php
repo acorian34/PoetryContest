@@ -1,6 +1,24 @@
 <?php
 require __DIR__ . '/config.php';
 
+// ---- Session setup (must run before session_start) ----
+// Keep sessions in our own folder: on Ubuntu/Debian the shared system session folder is emptied by a cron job
+// after about 24 minutes of inactivity, which logs people out. Cookie is site-wide, HTTP-only, and Secure only on https.
+$sessDir = DATA_DIR . '/sessions';
+if (!is_dir($sessDir)) @mkdir($sessDir, 0700, true);
+if (is_dir($sessDir) && is_writable($sessDir)) session_save_path($sessDir);
+$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443;
+ini_set('session.gc_maxlifetime', '28800');   // 8 hours of inactivity
+ini_set('session.use_strict_mode', '1');
+session_set_cookie_params([
+    'lifetime' => 0,          // until the browser is closed
+    'path'     => '/',
+    'secure'   => $isHttps,   // never set the Secure flag on plain http, or the browser drops the cookie
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
 session_start();
 
 function db(): PDO {
@@ -58,6 +76,7 @@ function current_user(): ?array {
             $st = db()->prepare("SELECT * FROM users WHERE id = ? AND role = 'contestant' AND deleted_at IS NULL");
             $st->execute([(int)$_SESSION['user_id']]);
             $user = $st->fetch() ?: null;
+            if ($user && !empty($user['suspended_at'])) $user = null;   // suspended by an administrator
         }
     }
     return $user;
@@ -159,6 +178,7 @@ function current_judge(): ?array {
             $st = db()->prepare("SELECT * FROM users WHERE id = ? AND role IN ('judge','admin')");
             $st->execute([(int)$_SESSION['judge_id']]);
             $judge = $st->fetch() ?: null;
+            if ($judge && (!empty($judge['suspended_at']) || !empty($judge['deleted_at']))) $judge = null;   // suspended or removed
         }
     }
     return $judge;
@@ -220,7 +240,7 @@ function page_footer(): void { ?>
 /** Navigation links shared by the administrator pages. */
 function admin_nav(): string {
     return '<nav><a href="admin.php">Entries</a> <a href="contests.php">Contests</a> <a href="judges.php">Judges</a> '
-         . '<a href="announcements.php">News</a> <a href="admins.php">Admins</a> <a href="report.php">Report</a> <a href="login.php?logout=1">Log out</a></nav>';
+         . '<a href="announcements.php">News</a> <a href="admins.php">Admins</a> <a href="users.php">Users</a> <a href="report.php">Report</a> <a href="login.php?logout=1">Log out</a></nav>';
 }
 
 /** Status label for a contest row (needs the `accepting` column): the admin's status flag, plus whether the dates allow entries. */
@@ -294,6 +314,18 @@ function send_registration_notice(array $u): bool {
           . ($login !== '' ? "You can log in at $login\n\n" : '')
           . "If you did not create this account, please contact the contest organisers.\n";
     return send_mail($u['email'], $name, 'Welcome to ' . CONTEST_NAME, $html, $text);
+}
+
+
+// ---- User management ----
+
+/** Add users.suspended_at if the database does not have it yet, so an existing database needs no manual migration. */
+function ensure_user_columns(): void {
+    static $done = false;
+    if ($done) return;
+    $has = db()->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'suspended_at'")->fetchColumn();
+    if (!(int)$has) db()->exec('ALTER TABLE users ADD COLUMN suspended_at TIMESTAMP NULL AFTER deleted_at');
+    $done = true;
 }
 
 
@@ -394,4 +426,21 @@ function announcements_html(): string {
                . '<p>' . nl2br(h($a['body'])) . '</p></article>';
     }
     return $html . '</section>';
+}
+
+// ---- Public contest listing (home page and contest_info.php) ----
+
+/** Contests shown to the public: everything except cancelled contests, split into current/upcoming and recently ended (last 60 days).
+ *  Contests are never deleted, so "not removed" means "not cancelled". Needs the `accepting` column from all_contests(). */
+function public_contests(): array {
+    $today = date('Y-m-d');
+    $cut = date('Y-m-d', strtotime('-60 days'));
+    $current = $recent = [];
+    foreach (all_contests() as $c) {
+        if ($c['status'] === 'cancelled') continue;
+        if ($c['end_date'] >= $today) $current[] = $c;
+        elseif ($c['end_date'] >= $cut) $recent[] = $c;
+    }
+    usort($current, fn($a, $b) => [$a['start_date'], $a['id']] <=> [$b['start_date'], $b['id']]);
+    return ['current' => $current, 'recent' => $recent];
 }

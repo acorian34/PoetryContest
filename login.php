@@ -22,24 +22,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $u = $st->fetch();
     if ($u && $u['deleted_at'] === null && password_verify($pw, $u['password_hash'])) {
         $role = $u['role'];
-        if ($as === 'entrant' && $role === 'contestant') {
+        if (!empty($u['suspended_at'])) {   // suspended by an administrator (see users.php)
+            $error = 'This account has been suspended. Please contact the contest organisers.';
+        } elseif ($as === 'entrant' && $role === 'contestant') {
             session_regenerate_id(true);
             $_SESSION['user_id'] = (int)$u['id'];
             header('Location: dashboard.php');
             exit;
-        }
-        if (($as === 'judge' && in_array($role, ['judge', 'admin'], true)) || ($as === 'admin' && $role === 'admin')) {
+        } elseif (($as === 'judge' && in_array($role, ['judge', 'admin'], true)) || ($as === 'admin' && $role === 'admin')) {
             session_regenerate_id(true);
             $_SESSION['judge_id'] = (int)$u['id'];   // staff session; the role is re-read from the database on every request
             $_SESSION['role'] = $role;
             header('Location: ' . ($role === 'admin' ? 'admin.php' : 'judge.php'));
             exit;
+        } else {
+            $error = match ($as) {
+                'entrant' => 'This is a ' . $role . ' account. Please use the ' . $role . ' login.',
+                'admin'   => 'This account is not an administrator account.',
+                default   => 'This account is not a judge account.',
+            };
         }
-        $error = match ($as) {
-            'entrant' => 'This is a ' . $role . ' account. Please use the ' . $role . ' login.',
-            'admin'   => 'This account is not an administrator account.',
-            default   => 'This account is not a judge account.',
-        };
     } else {
         $error = 'Incorrect username/email or password.';
     }

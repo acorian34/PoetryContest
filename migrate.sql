@@ -155,3 +155,12 @@ CREATE TABLE IF NOT EXISTS announcements (
   updated_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_ann_public (is_published, removed_at, publish_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 13. User management (users.php): administrators can suspend accounts. Safe to run more than once; the app also adds this
+--     column itself the first time an administrator opens the Users page.
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'suspended_at');
+SET @ddl := IF(@has_col = 0, 'ALTER TABLE users ADD COLUMN suspended_at TIMESTAMP NULL AFTER deleted_at', 'SELECT 1');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
